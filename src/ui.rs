@@ -3,10 +3,21 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph},
+    widgets::{Clear, Paragraph},
     Frame,
 };
 use std::time::Duration;
+
+// ─── Cyberpunk / Teenage Engineering Palette ────────────────────────────────
+const C_BORDER_DIM: Color = Color::Rgb(38, 45, 60);
+const C_TEXT_MUTED: Color = Color::Rgb(85, 98, 120);
+const C_TEXT_BODY: Color = Color::Rgb(140, 155, 180);
+const C_TEXT_BRIGHT: Color = Color::Rgb(230, 238, 250);
+const C_ACCENT_MINT: Color = Color::Rgb(45, 235, 180);   // Glowing Mint
+const C_ACCENT_CYAN: Color = Color::Rgb(56, 189, 248);   // Electric Sky
+const C_ACCENT_GOLD: Color = Color::Rgb(255, 205, 55);   // Sunset Amber
+const C_ACCENT_ROSE: Color = Color::Rgb(244, 63, 94);    // Warning Rose
+const C_ACCENT_PURPLE: Color = Color::Rgb(168, 85, 247); // Bass Harmonic
 
 pub fn render(f: &mut Frame, app: &App) {
     let size = f.area();
@@ -22,120 +33,126 @@ pub fn render(f: &mut Frame, app: &App) {
             render_error(f, size, err);
         }
         AppStatus::Ready => {
-            render_player(f, size, app);
+            render_deck(f, size, app);
         }
     }
 }
 
+// ─── Loading State ───────────────────────────────────────────────────────────
+fn render_loading(f: &mut Frame, area: Rect, app: &App, msg: &str) {
+    let spinners = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    let spinner = spinners[(app.frame_count as usize / 2) % spinners.len()];
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage(35),
+            Constraint::Length(9),
+            Constraint::Percentage(35),
+        ])
+        .split(area);
+
+    let center = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage(18),
+            Constraint::Percentage(64),
+            Constraint::Percentage(18),
+        ])
+        .split(chunks[1]);
+
+    // Live pulsing sine wave for loading
+    let wave_chars = [" ", " ", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+    let mut wave_spans = Vec::new();
+    let phase = (app.frame_count as f64) * 0.2;
+    for i in 0..42 {
+        let val = (((i as f64 * 0.35 + phase).sin() + 1.0) * 0.5 * (wave_chars.len() - 1) as f64).round() as usize;
+        let ch = wave_chars[val.min(wave_chars.len() - 1)];
+        let color = if i < 14 {
+            C_ACCENT_PURPLE
+        } else if i < 28 {
+            C_ACCENT_CYAN
+        } else {
+            C_ACCENT_MINT
+        };
+        wave_spans.push(Span::styled(ch, Style::default().fg(color)));
+    }
+
+    let text = vec![
+        Line::from(vec![
+            Span::styled(format!(" {} ", spinner), Style::default().fg(C_ACCENT_MINT).add_modifier(Modifier::BOLD)),
+            Span::styled("LYRIX // HI-FI AUDIO ENGINE", Style::default().fg(C_TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+            Span::styled(" [STREAMING BUFFER]", Style::default().fg(C_TEXT_MUTED)),
+        ]),
+        Line::from(Span::styled("─".repeat(50), Style::default().fg(C_BORDER_DIM))),
+        Line::from(""),
+        Line::from(Span::styled(msg, Style::default().fg(Color::White).add_modifier(Modifier::BOLD))),
+        Line::from(""),
+        Line::from(wave_spans),
+        Line::from(""),
+        Line::from(Span::styled("establishing low-latency lossless CoreAudio stream...", Style::default().fg(C_TEXT_MUTED))),
+    ];
+
+    let p = Paragraph::new(text).alignment(Alignment::Center);
+    f.render_widget(Clear, center[1]);
+    f.render_widget(p, center[1]);
+}
+
+// ─── Cookies Prompt ──────────────────────────────────────────────────────────
 fn render_cookies_prompt(f: &mut Frame, area: Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Percentage(30),
-            Constraint::Length(9),
-            Constraint::Percentage(30),
+            Constraint::Percentage(32),
+            Constraint::Length(8),
+            Constraint::Percentage(32),
         ])
         .split(area);
 
     let center = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
-            Constraint::Percentage(15),
-            Constraint::Percentage(70),
-            Constraint::Percentage(15),
+            Constraint::Percentage(18),
+            Constraint::Percentage(64),
+            Constraint::Percentage(18),
         ])
         .split(chunks[1]);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Double)
-        .border_style(Style::default().fg(Color::Rgb(255, 180, 50)))
-        .title(" 🛡 YOUTUBE VERIFICATION REQUIRED ")
-        .title_alignment(Alignment::Center);
-
     let text = vec![
+        Line::from(vec![
+            Span::styled("● ", Style::default().fg(C_ACCENT_GOLD).add_modifier(Modifier::BOLD)),
+            Span::styled("YOUTUBE AUTHENTICATION REQUIRED", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+        ]),
+        Line::from(Span::styled("────────────────────────────────────────────────────────", Style::default().fg(C_BORDER_DIM))),
         Line::from(Span::styled(
-            "YouTube requested verification (bot detection or 18+ limit).",
-            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            "This stream requires authorization (bot check or 18+ restriction).",
+            Style::default().fg(C_TEXT_BODY),
         )),
-        Line::from(""),
         Line::from(Span::styled(
-            "Authorize playback using session cookies from Chrome?",
-            Style::default().fg(Color::Rgb(80, 220, 255)),
+            "Import existing session cookies from Chrome?",
+            Style::default().fg(C_ACCENT_CYAN),
         )),
         Line::from(""),
         Line::from(vec![
-            Span::styled(" [y / Enter] ", Style::default().fg(Color::Black).bg(Color::Rgb(50, 255, 130)).add_modifier(Modifier::BOLD)),
-            Span::styled(" Yes, use Chrome   ", Style::default().fg(Color::Rgb(50, 255, 130))),
-            Span::styled(" [n / Esc] ", Style::default().fg(Color::Black).bg(Color::DarkGray)),
-            Span::styled(" Cancel", Style::default().fg(Color::Gray)),
+            Span::styled(" [y] Confirm Chrome ", Style::default().fg(Color::Black).bg(C_ACCENT_MINT).add_modifier(Modifier::BOLD)),
+            Span::raw("   "),
+            Span::styled(" [n] Cancel ", Style::default().fg(Color::White).bg(C_BORDER_DIM)),
         ]),
     ];
 
-    let p = Paragraph::new(text)
-        .block(block)
-        .alignment(Alignment::Center);
-
+    let p = Paragraph::new(text).alignment(Alignment::Center);
     f.render_widget(Clear, center[1]);
     f.render_widget(p, center[1]);
 }
 
-fn render_loading(f: &mut Frame, area: Rect, app: &App, msg: &str) {
-    let vinyl_frames = ["◜", "◠", "◝", "◞", "◡", "◟"];
-    let vinyl = vinyl_frames[app.spinner_idx % vinyl_frames.len()];
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage(38),
-            Constraint::Length(7),
-            Constraint::Percentage(38),
-        ])
-        .split(area);
-
-    let center = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(20),
-            Constraint::Percentage(60),
-            Constraint::Percentage(20),
-        ])
-        .split(chunks[1]);
-
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Rgb(0, 230, 255)))
-        .title(" ♫ LYRIX ")
-        .title_alignment(Alignment::Center);
-
-    let text = vec![
-        Line::from(vec![
-            Span::styled(format!("{} ", vinyl), Style::default().fg(Color::Rgb(0, 255, 230)).add_modifier(Modifier::BOLD)),
-            Span::styled(msg, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
-        ]),
-        Line::from(""),
-        Line::from(Span::styled(
-            "Connecting to stream & synchronizing lyrics...",
-            Style::default().fg(Color::Rgb(120, 130, 150)),
-        )),
-    ];
-
-    let p = Paragraph::new(text)
-        .block(block)
-        .alignment(Alignment::Center);
-
-    f.render_widget(Clear, center[1]);
-    f.render_widget(p, center[1]);
-}
-
+// ─── Error Screen ────────────────────────────────────────────────────────────
 fn render_error(f: &mut Frame, area: Rect, err: &str) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Percentage(25),
-            Constraint::Min(10),
-            Constraint::Percentage(25),
+            Constraint::Percentage(30),
+            Constraint::Min(8),
+            Constraint::Percentage(30),
         ])
         .split(area);
 
@@ -148,23 +165,19 @@ fn render_error(f: &mut Frame, area: Rect, err: &str) {
         ])
         .split(chunks[1]);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Double)
-        .border_style(Style::default().fg(Color::Rgb(255, 75, 75)))
-        .title(" ✖ PLAYBACK ERROR ")
-        .title_alignment(Alignment::Center);
-
     let text = vec![
-        Line::from(Span::styled("Playback Failed", Style::default().fg(Color::Rgb(255, 75, 75)).add_modifier(Modifier::BOLD))),
+        Line::from(vec![
+            Span::styled("✕  ", Style::default().fg(C_ACCENT_ROSE).add_modifier(Modifier::BOLD)),
+            Span::styled("PLAYBACK ERROR", Style::default().fg(C_ACCENT_ROSE).add_modifier(Modifier::BOLD)),
+        ]),
+        Line::from(Span::styled("───────────────────────────────────────────────────────", Style::default().fg(C_BORDER_DIM))),
         Line::from(""),
         Line::from(Span::styled(err, Style::default().fg(Color::White))),
         Line::from(""),
-        Line::from(Span::styled("Press 'q' or Esc to exit", Style::default().fg(Color::DarkGray))),
+        Line::from(Span::styled("press 'q' or Esc to exit", Style::default().fg(C_TEXT_MUTED))),
     ];
 
     let p = Paragraph::new(text)
-        .block(block)
         .alignment(Alignment::Center)
         .wrap(ratatui::widgets::Wrap { trim: true });
 
@@ -172,113 +185,164 @@ fn render_error(f: &mut Frame, area: Rect, err: &str) {
     f.render_widget(p, center[1]);
 }
 
-fn render_player(f: &mut Frame, area: Rect, app: &App) {
-    let main_layout = Layout::default()
+// ─── Main Studio Deck ────────────────────────────────────────────────────────
+fn render_deck(f: &mut Frame, area: Rect, app: &App) {
+    let layout = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3), // Sleek Hi-Fi Header
-            Constraint::Min(10),   // Karaoke Stage
-            Constraint::Length(4), // Audio Deck & Controls
+            Constraint::Length(3), // Top Deck: Metadata + Equalizer Spectrum
+            Constraint::Length(1), // Sleek divider
+            Constraint::Min(8),    // Center: Lyrics / Stage
+            Constraint::Length(1), // Sleek divider
+            Constraint::Length(2), // Bottom Dock: Timeline + Keys
         ])
         .split(area);
 
-    render_header(f, main_layout[0], app);
-    render_stage(f, main_layout[1], app);
-    render_footer(f, main_layout[2], app);
+    render_header_deck(f, layout[0], app);
+    render_divider(f, layout[1]);
+    render_stage(f, layout[2], app);
+    render_divider(f, layout[3]);
+    render_bottom_dock(f, layout[4], app);
 }
 
-fn render_header(f: &mut Frame, area: Rect, app: &App) {
-    let vinyl_frames = ["◜", "◠", "◝", "◞", "◡", "◟"];
-    let vinyl = vinyl_frames[app.spinner_idx % vinyl_frames.len()];
+fn render_divider(f: &mut Frame, area: Rect) {
+    let w = area.width as usize;
+    let rule = "─".repeat(w);
+    let p = Paragraph::new(Line::from(Span::styled(rule, Style::default().fg(C_BORDER_DIM))));
+    f.render_widget(p, area);
+}
 
+// ─── Header Deck (Track Info + Live Equalizer) ───────────────────────────────
+fn render_header_deck(f: &mut Frame, area: Rect, app: &App) {
     let (title, artist) = if let Some(ref t) = app.track_info {
         (t.title.as_str(), t.artist.as_str())
     } else {
         ("Unknown Track", "Unknown Artist")
     };
 
-    let status_badge = if app.is_paused() {
-        Span::styled(
-            " ⏸ PAUSED ",
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Rgb(255, 190, 40))
-                .add_modifier(Modifier::BOLD),
-        )
-    } else {
-        Span::styled(
-            format!(" {} PLAYING ", vinyl),
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Rgb(40, 240, 140))
-                .add_modifier(Modifier::BOLD),
-        )
-    };
+    let is_paused = app.is_paused();
+    let pos_secs = app.current_position().as_secs_f64();
 
-    let vol_pct = (app.volume() * 100.0).round() as u32;
-    let vol_bars = (vol_pct / 10).min(10);
-    let vol_str = format!("VOL [{}{}] {:>3}%", "▮".repeat(vol_bars as usize), "▯".repeat((10 - vol_bars) as usize), vol_pct);
-    let vol_span = Span::styled(vol_str, Style::default().fg(Color::Rgb(0, 210, 240)));
+    // Line 1: Status Pill + Track Title & Artist + Audio Badges
+    let status_pill = if is_paused {
+        Span::styled(" ⏸ PAUSE ", Style::default().fg(Color::Black).bg(C_ACCENT_GOLD).add_modifier(Modifier::BOLD))
+    } else {
+        Span::styled(" ⏵ PLAY ", Style::default().fg(Color::Black).bg(C_ACCENT_MINT).add_modifier(Modifier::BOLD))
+    };
 
     let mode_badge = if app.auto_scroll {
         if app.is_synced_lyrics {
-            Span::styled(" [LRC SYNC] ", Style::default().fg(Color::Rgb(60, 255, 150)).add_modifier(Modifier::BOLD))
+            Span::styled(" [SYNC] ", Style::default().fg(C_ACCENT_MINT).add_modifier(Modifier::BOLD))
         } else {
-            Span::styled(" [TEXT PACED] ", Style::default().fg(Color::Rgb(0, 220, 255)))
+            Span::styled(" [PACED] ", Style::default().fg(C_ACCENT_CYAN))
         }
     } else {
-        Span::styled(" [MANUAL SCROLL] ", Style::default().fg(Color::Rgb(255, 200, 50)).add_modifier(Modifier::BOLD))
+        Span::styled(" [MANUAL] ", Style::default().fg(C_ACCENT_GOLD))
     };
 
-    let header_line = Line::from(vec![
-        Span::raw(" "),
-        status_badge,
+    let vol_pct = (app.volume() * 100.0).round() as u32;
+    let vol_bars = (vol_pct / 20).min(5);
+    let vol_str = format!("VOL [{}{}] {:>2}%", "■".repeat(vol_bars as usize), "·".repeat((5 - vol_bars) as usize), vol_pct);
+    let vol_span = Span::styled(vol_str, Style::default().fg(C_ACCENT_CYAN));
+
+    let line1 = Line::from(vec![
+        status_pill,
         Span::raw("  "),
-        Span::styled("♪ ", Style::default().fg(Color::Rgb(255, 100, 200)).add_modifier(Modifier::BOLD)),
         Span::styled(title, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
-        Span::styled(format!("  —  {}", artist), Style::default().fg(Color::Rgb(150, 160, 180))),
+        Span::styled(format!("  —  {}", artist), Style::default().fg(C_TEXT_BODY)),
         Span::raw("   "),
         mode_badge,
-        Span::raw("  "),
-        vol_span,
         Span::raw(" "),
+        vol_span,
+        Span::styled("  44.1kHz • CoreAudio", Style::default().fg(C_TEXT_MUTED)),
     ]);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Rgb(70, 80, 110)));
+    // Line 2: Stereo VU Meter on Left + Multi-Band Live Spectrum Analyzer across Center
+    let mut line2_spans = Vec::new();
 
-    let p = Paragraph::new(vec![header_line]).block(block);
+    // Stereo dB meters
+    let vu_left = if is_paused { 2 } else { (2.0 + (pos_secs * 8.0).sin().abs() * 7.0 + (pos_secs * 16.0).cos().abs() * 3.0) as usize };
+    let vu_right = if is_paused { 2 } else { (2.0 + (pos_secs * 9.5).cos().abs() * 7.0 + (pos_secs * 13.0).sin().abs() * 3.0) as usize };
+
+    let l_bars = "▰".repeat(vu_left.min(10));
+    let l_empty = "▱".repeat(10_usize.saturating_sub(vu_left));
+    let r_bars = "▰".repeat(vu_right.min(10));
+    let r_empty = "▱".repeat(10_usize.saturating_sub(vu_right));
+
+    let l_color = if vu_left > 8 { C_ACCENT_ROSE } else if vu_left > 6 { C_ACCENT_GOLD } else { C_ACCENT_MINT };
+    let r_color = if vu_right > 8 { C_ACCENT_ROSE } else if vu_right > 6 { C_ACCENT_GOLD } else { C_ACCENT_MINT };
+
+    line2_spans.push(Span::styled(" L ", Style::default().fg(C_TEXT_MUTED).add_modifier(Modifier::BOLD)));
+    line2_spans.push(Span::styled(l_bars, Style::default().fg(l_color)));
+    line2_spans.push(Span::styled(l_empty, Style::default().fg(C_BORDER_DIM)));
+    line2_spans.push(Span::styled("   R ", Style::default().fg(C_TEXT_MUTED).add_modifier(Modifier::BOLD)));
+    line2_spans.push(Span::styled(r_bars, Style::default().fg(r_color)));
+    line2_spans.push(Span::styled(r_empty, Style::default().fg(C_BORDER_DIM)));
+    line2_spans.push(Span::styled("   │  ", Style::default().fg(C_BORDER_DIM)));
+
+    // Live 36-band Multi-Frequency Spectrum Analyzer
+    let wave_chars = [" ", " ", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+    let num_bands = (area.width as usize).saturating_sub(44).clamp(16, 56);
+    let frame_t = app.frame_count as f64 * 0.12;
+
+    for i in 0..num_bands {
+        let val = if is_paused {
+            1
+        } else {
+            let fi = i as f64;
+            // Bass thump (low bands)
+            let bass = if i < 8 {
+                ((pos_secs * 4.2).sin().powi(4) * 5.0) as usize
+            } else {
+                0
+            };
+            // Vocal / Harmonic wave (mid bands)
+            let mid = ((fi * 0.35 + frame_t).sin() * 2.5 + (fi * 0.6 - frame_t * 1.5).cos() * 2.0 + 3.0) as usize;
+            // Shimmer (high bands)
+            let high = if i > 24 {
+                ((frame_t * 3.0 + fi * 0.8).sin().abs() * 3.0) as usize
+            } else {
+                0
+            };
+            (bass + mid + high).min(wave_chars.len() - 1)
+        };
+
+        let ch = wave_chars[val];
+        // Spectral gradient from Bass (purple) -> Mids (gold) -> Highs (cyan/mint)
+        let ratio = i as f64 / num_bands as f64;
+        let color = if ratio < 0.25 {
+            C_ACCENT_PURPLE
+        } else if ratio < 0.50 {
+            C_ACCENT_ROSE
+        } else if ratio < 0.75 {
+            C_ACCENT_GOLD
+        } else {
+            C_ACCENT_MINT
+        };
+
+        line2_spans.push(Span::styled(ch, Style::default().fg(color)));
+    }
+
+    let p = Paragraph::new(vec![line1, Line::from(line2_spans)]);
     f.render_widget(p, area);
 }
 
+// ─── Center Stage (Karaoke Lyrics Canvas) ────────────────────────────────────
 fn render_stage(f: &mut Frame, area: Rect, app: &App) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Rgb(50, 60, 85)))
-        .title(" KARAOKE STAGE ")
-        .title_alignment(Alignment::Center);
-
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-
     if app.lyrics.is_empty() {
-        render_visualizer(f, inner, app);
+        render_fullscreen_visualizer(f, area, app);
         return;
     }
 
-    let h = inner.height as usize;
+    let h = area.height as usize;
     if h == 0 {
         return;
     }
 
-    let center_row = h / 2;
     let active_idx = app.current_line_idx.unwrap_or(0);
     let scroll_base = (active_idx as i32 + app.manual_scroll).max(0) as usize;
 
-    // Calculate progress within the current active line (0.0 to 1.0)
+    // Calculate micro-progress within active line
     let line_progress = if let Some(idx) = app.current_line_idx {
         let start = app.lyrics[idx].timestamp.as_secs_f64();
         let end = if idx + 1 < app.lyrics.len() {
@@ -296,78 +360,137 @@ fn render_stage(f: &mut Frame, area: Rect, app: &App) {
         0.0
     };
 
-    let mut lines_to_draw = Vec::new();
+    // Use breathing room if height permits
+    let use_breathing_room = h >= 14;
+    let step = if use_breathing_room { 2 } else { 1 };
+    let center_row = h / 2;
 
-    for row in 0..h {
-        let offset = row as i32 - center_row as i32;
-        let line_target = scroll_base as i32 + offset;
+    let mut lines_to_draw: Vec<Line> = vec![Line::from(""); h];
 
-        if line_target >= 0 && (line_target as usize) < app.lyrics.len() {
-            let idx = line_target as usize;
-            let lyric = &app.lyrics[idx];
-            let is_current = Some(idx) == app.current_line_idx;
+    // Draw active line and underline runner
+    if center_row < h && scroll_base < app.lyrics.len() {
+        let lyric = &app.lyrics[scroll_base];
+        let is_current = Some(scroll_base) == app.current_line_idx;
 
-            if is_current {
-                // Animated Karaoke Active Line
-                let chars: Vec<char> = lyric.text.chars().collect();
-                let char_count = chars.len();
-                let split_at = ((char_count as f64 * line_progress).round() as usize).min(char_count);
+        if is_current {
+            // ACTIVE LINE: Fluid Progressive Character Illumination
+            let chars: Vec<char> = lyric.text.chars().collect();
+            let char_count = chars.len();
+            let sung_count = ((char_count as f64 * line_progress).floor() as usize).min(char_count);
 
-                let sung_text: String = chars[..split_at].iter().collect();
-                let unsung_text: String = chars[split_at..].iter().collect();
-
-                let line = Line::from(vec![
-                    Span::styled("▸ ", Style::default().fg(Color::Rgb(255, 215, 0)).add_modifier(Modifier::BOLD)),
-                    Span::styled(
-                        sung_text,
-                        Style::default()
-                            .fg(Color::Rgb(255, 235, 70))
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        unsung_text,
-                        Style::default()
-                            .fg(Color::Rgb(0, 240, 255))
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(" ◂", Style::default().fg(Color::Rgb(255, 215, 0)).add_modifier(Modifier::BOLD)),
-                ]);
-                lines_to_draw.push(line);
-            } else if Some(idx) < app.current_line_idx {
-                // Past lines with smooth fade-out gradient
-                let dist = app.current_line_idx.unwrap() - idx;
-                let color = match dist {
-                    1 => Color::Rgb(120, 130, 150),
-                    2 => Color::Rgb(90, 98, 115),
-                    3 => Color::Rgb(65, 72, 85),
-                    _ => Color::Rgb(45, 50, 60),
-                };
-                lines_to_draw.push(Line::from(Span::styled(&lyric.text, Style::default().fg(color))));
+            let sung_text: String = chars[..sung_count].iter().collect();
+            let current_char: String = if sung_count < char_count {
+                chars[sung_count].to_string()
             } else {
-                // Upcoming lines with gentle soft gradient
-                let dist = idx - app.current_line_idx.unwrap_or(0);
-                let color = match dist {
-                    1 => Color::Rgb(190, 195, 210),
-                    2 => Color::Rgb(160, 165, 180),
-                    3 => Color::Rgb(130, 135, 150),
-                    _ => Color::Rgb(95, 100, 115),
-                };
-                lines_to_draw.push(Line::from(Span::styled(&lyric.text, Style::default().fg(color))));
+                String::new()
+            };
+            let unsung_text: String = if sung_count < char_count {
+                chars[(sung_count + 1)..].iter().collect()
+            } else {
+                String::new()
+            };
+
+            // Flanking micro-equalizer pips
+            let left_pip = " ▃▅█ ";
+            let right_pip = " █▅▃ ";
+
+            lines_to_draw[center_row] = Line::from(vec![
+                Span::styled(left_pip, Style::default().fg(C_ACCENT_MINT).add_modifier(Modifier::BOLD)),
+                Span::styled(sung_text, Style::default().fg(C_ACCENT_MINT).add_modifier(Modifier::BOLD)),
+                Span::styled(current_char, Style::default().fg(Color::White).add_modifier(Modifier::BOLD | Modifier::UNDERLINED)),
+                Span::styled(unsung_text, Style::default().fg(C_TEXT_BODY)),
+                Span::styled(right_pip, Style::default().fg(C_ACCENT_MINT).add_modifier(Modifier::BOLD)),
+            ]);
+
+            // Vocal line progress track directly below active line
+            if use_breathing_room && center_row + 1 < h {
+                let track_width = (char_count.clamp(14, 40)) as usize;
+                let bead_pos = ((track_width as f64 * line_progress).round() as usize).min(track_width);
+                let mut track = String::new();
+                for i in 0..track_width {
+                    if i == bead_pos {
+                        track.push('●');
+                    } else if i < bead_pos {
+                        track.push('━');
+                    } else {
+                        track.push('─');
+                    }
+                }
+                lines_to_draw[center_row + 1] = Line::from(Span::styled(
+                    format!("  {}  ", track),
+                    Style::default().fg(if is_current { C_ACCENT_CYAN } else { C_BORDER_DIM }),
+                ));
             }
         } else {
-            lines_to_draw.push(Line::from(""));
+            lines_to_draw[center_row] = Line::from(Span::styled(&lyric.text, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
         }
     }
 
+    // Draw past lines (above center)
+    let mut current_r = center_row as i32 - step;
+    let mut dist = 1;
+    while current_r >= 0 {
+        let target_idx = scroll_base as i32 - dist;
+        if target_idx >= 0 && (target_idx as usize) < app.lyrics.len() {
+            let color = match dist {
+                1 => Color::Rgb(100, 115, 135),
+                2 => Color::Rgb(65, 75, 90),
+                3 => Color::Rgb(42, 50, 62),
+                _ => Color::Rgb(26, 30, 40),
+            };
+            lines_to_draw[current_r as usize] = Line::from(Span::styled(
+                &app.lyrics[target_idx as usize].text,
+                Style::default().fg(color),
+            ));
+        }
+        current_r -= step;
+        dist += 1;
+    }
+
+    // Draw upcoming lines (below center)
+    let offset_below = if use_breathing_room { 2 } else { 1 };
+    let mut current_r = center_row + offset_below;
+    let mut dist = 1;
+    while current_r < h {
+        let target_idx = scroll_base + dist;
+        if target_idx < app.lyrics.len() {
+            if dist == 1 {
+                // "UP NEXT" line highlighted in crisp readable platinum
+                lines_to_draw[current_r] = Line::from(vec![
+                    Span::styled("·  ", Style::default().fg(C_TEXT_MUTED)),
+                    Span::styled(
+                        &app.lyrics[target_idx].text,
+                        Style::default().fg(C_TEXT_BRIGHT),
+                    ),
+                ]);
+            } else {
+                let color = match dist {
+                    2 => Color::Rgb(125, 138, 155),
+                    3 => Color::Rgb(75, 85, 100),
+                    4 => Color::Rgb(45, 52, 64),
+                    _ => Color::Rgb(26, 30, 40),
+                };
+                lines_to_draw[current_r] = Line::from(Span::styled(
+                    &app.lyrics[target_idx].text,
+                    Style::default().fg(color),
+                ));
+            }
+        }
+        current_r += step as usize;
+        dist += 1;
+    }
+
     let p = Paragraph::new(lines_to_draw).alignment(Alignment::Center);
-    f.render_widget(p, inner);
+    f.render_widget(p, area);
 }
 
-fn render_visualizer(f: &mut Frame, area: Rect, app: &App) {
+// ─── Fullscreen Visualizer (When No Lyrics Found) ─────────────────────────────
+fn render_fullscreen_visualizer(f: &mut Frame, area: Rect, app: &App) {
     let pos_secs = app.current_position().as_secs_f64();
     let is_paused = app.is_paused();
+    let frame_t = app.frame_count as f64 * 0.15;
 
-    let bars = 48;
+    let bars = (area.width as usize).saturating_sub(12).clamp(24, 72);
     let wave_chars = [" ", " ", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
     let mut spans = Vec::new();
 
@@ -375,43 +498,52 @@ fn render_visualizer(f: &mut Frame, area: Rect, app: &App) {
         let val = if is_paused {
             2
         } else {
-            let angle1 = (i as f64 * 0.28) + (pos_secs * 7.0);
-            let angle2 = (i as f64 * 0.12) - (pos_secs * 3.5);
-            let combined = (angle1.sin() + angle2.cos() + 2.0) / 4.0;
+            let fi = i as f64;
+            let a1 = (fi * 0.22) + (pos_secs * 6.5) + frame_t;
+            let a2 = (fi * 0.14) - (pos_secs * 3.8);
+            let combined = (a1.sin() + a2.cos() + 2.0) / 4.0;
             (combined * (wave_chars.len() - 1) as f64).round() as usize
         };
         let ch = wave_chars[val.min(wave_chars.len() - 1)];
 
-        // Dynamic gradient across spectrum
-        let r = (20.0 + (i as f64 / bars as f64) * 200.0) as u8;
-        let g = (220.0 - (i as f64 / bars as f64) * 80.0) as u8;
-        let b = 255;
-        spans.push(Span::styled(ch, Style::default().fg(Color::Rgb(r, g, b)).add_modifier(Modifier::BOLD)));
+        let ratio = i as f64 / bars as f64;
+        let color = if ratio < 0.25 {
+            C_ACCENT_PURPLE
+        } else if ratio < 0.50 {
+            C_ACCENT_ROSE
+        } else if ratio < 0.75 {
+            C_ACCENT_GOLD
+        } else {
+            C_ACCENT_MINT
+        };
+
+        spans.push(Span::styled(ch, Style::default().fg(color).add_modifier(Modifier::BOLD)));
     }
 
     let text = vec![
         Line::from(""),
-        Line::from(Span::styled(
-            "♫ AUDIO STREAM DECK",
-            Style::default().fg(Color::Rgb(0, 220, 255)).add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            "Direct High-Fidelity Audio Playback",
-            Style::default().fg(Color::Rgb(120, 130, 150)),
-        )),
+        Line::from(vec![
+            Span::styled("◈  ", Style::default().fg(C_ACCENT_MINT).add_modifier(Modifier::BOLD)),
+            Span::styled("PURE AUDIO STREAM", Style::default().fg(C_TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+            Span::styled("  ◈", Style::default().fg(C_ACCENT_MINT).add_modifier(Modifier::BOLD)),
+        ]),
+        Line::from(Span::styled("No synchronized lyrics file found for this track", Style::default().fg(C_TEXT_MUTED))),
+        Line::from(""),
         Line::from(""),
         Line::from(spans),
         Line::from(""),
+        Line::from(Span::styled("Enjoying direct lossless audio stream via CoreAudio", Style::default().fg(C_TEXT_BODY))),
     ];
 
     let p = Paragraph::new(text).alignment(Alignment::Center);
     f.render_widget(p, area);
 }
 
-fn render_footer(f: &mut Frame, area: Rect, app: &App) {
+// ─── Bottom Dock (Scrubber Timeline + Controls) ──────────────────────────────
+fn render_bottom_dock(f: &mut Frame, area: Rect, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Length(2)])
+        .constraints([Constraint::Length(1), Constraint::Length(1)])
         .split(area);
 
     let current = app.current_position();
@@ -420,7 +552,7 @@ fn render_footer(f: &mut Frame, area: Rect, app: &App) {
     let cur_str = format_duration(current);
     let tot_str = format_duration(total);
     let rem_secs = total.as_secs().saturating_sub(current.as_secs());
-    let rem_str = format!("(-{})", format_duration(Duration::from_secs(rem_secs)));
+    let rem_str = format!("-{}", format_duration(Duration::from_secs(rem_secs)));
 
     let progress_ratio = if total.as_secs_f64() > 0.0 {
         (current.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0)
@@ -428,51 +560,42 @@ fn render_footer(f: &mut Frame, area: Rect, app: &App) {
         0.0
     };
 
-    let total_bar_width = (chunks[0].width as usize).saturating_sub(cur_str.len() + tot_str.len() + rem_str.len() + 8);
+    let total_bar_width = (chunks[0].width as usize).saturating_sub(cur_str.len() + tot_str.len() + rem_str.len() + 12);
     let filled_len = (progress_ratio * total_bar_width as f64).round() as usize;
 
-    let mut bar = String::new();
-    for i in 0..total_bar_width {
-        if i == filled_len {
-            bar.push('●');
-        } else if i < filled_len {
-            bar.push('━');
-        } else {
-            bar.push('─');
-        }
-    }
+    let mut bar_spans = Vec::new();
+    let filled_str = "━".repeat(filled_len.min(total_bar_width));
+    let head_str = if filled_len < total_bar_width { "●" } else { "" };
+    let empty_str = "─".repeat(total_bar_width.saturating_sub(filled_len + 1));
 
-    let progress_line = Line::from(vec![
-        Span::styled(format!(" {} ", cur_str), Style::default().fg(Color::Rgb(0, 255, 230)).add_modifier(Modifier::BOLD)),
-        Span::styled(bar, Style::default().fg(Color::Rgb(0, 230, 255))),
-        Span::styled(format!(" {} ", tot_str), Style::default().fg(Color::Rgb(160, 170, 190))),
-        Span::styled(rem_str, Style::default().fg(Color::Rgb(100, 110, 130))),
+    bar_spans.push(Span::styled(format!("  {} ", cur_str), Style::default().fg(C_ACCENT_MINT).add_modifier(Modifier::BOLD)));
+    bar_spans.push(Span::styled(filled_str, Style::default().fg(C_ACCENT_MINT)));
+    bar_spans.push(Span::styled(head_str, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
+    bar_spans.push(Span::styled(empty_str, Style::default().fg(C_BORDER_DIM)));
+    bar_spans.push(Span::styled(format!(" {} ", tot_str), Style::default().fg(C_TEXT_BRIGHT)));
+    bar_spans.push(Span::styled(format!("({})  ", rem_str), Style::default().fg(C_TEXT_MUTED)));
+
+    f.render_widget(Paragraph::new(vec![Line::from(bar_spans)]), chunks[0]);
+
+    // Keybindings Legend in modern compact pill style
+    let legend = Line::from(vec![
+        Span::styled(" [SPACE] ", Style::default().fg(C_TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+        Span::styled("Pause  •  ", Style::default().fg(C_TEXT_MUTED)),
+        Span::styled(" [←/→] ", Style::default().fg(C_TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+        Span::styled("±5s  •  ", Style::default().fg(C_TEXT_MUTED)),
+        Span::styled(" [↑/↓] ", Style::default().fg(C_TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+        Span::styled("Vol  •  ", Style::default().fg(C_TEXT_MUTED)),
+        Span::styled(" [J/K] ", Style::default().fg(C_TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+        Span::styled("Scroll  •  ", Style::default().fg(C_TEXT_MUTED)),
+        Span::styled(" [C] ", Style::default().fg(C_TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+        Span::styled("Sync  •  ", Style::default().fg(C_TEXT_MUTED)),
+        Span::styled(" [R] ", Style::default().fg(C_TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+        Span::styled("Replay  •  ", Style::default().fg(C_TEXT_MUTED)),
+        Span::styled(" [Q] ", Style::default().fg(C_TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+        Span::styled("Quit", Style::default().fg(C_TEXT_MUTED)),
     ]);
 
-    f.render_widget(Paragraph::new(vec![progress_line]), chunks[0]);
-
-    // Sleek minimal controls dock
-    let controls_line = Line::from(vec![
-        Span::styled(" [Space] ", Style::default().fg(Color::Black).bg(Color::Rgb(255, 215, 0)).add_modifier(Modifier::BOLD)),
-        Span::styled(" Play/Pause   ", Style::default().fg(Color::Rgb(170, 175, 190))),
-        Span::styled(" [←/→] ", Style::default().fg(Color::Black).bg(Color::Rgb(100, 200, 255)).add_modifier(Modifier::BOLD)),
-        Span::styled(" ±5s   ", Style::default().fg(Color::Rgb(170, 175, 190))),
-        Span::styled(" [↑/↓] ", Style::default().fg(Color::Black).bg(Color::Rgb(100, 200, 255)).add_modifier(Modifier::BOLD)),
-        Span::styled(" Vol   ", Style::default().fg(Color::Rgb(170, 175, 190))),
-        Span::styled(" [k/j] ", Style::default().fg(Color::Black).bg(Color::Rgb(170, 150, 255)).add_modifier(Modifier::BOLD)),
-        Span::styled(" Scroll   ", Style::default().fg(Color::Rgb(170, 175, 190))),
-        Span::styled(" [c] ", Style::default().fg(Color::Black).bg(Color::Rgb(50, 255, 140)).add_modifier(Modifier::BOLD)),
-        Span::styled(" Re-Sync   ", Style::default().fg(Color::Rgb(170, 175, 190))),
-        Span::styled(" [r] ", Style::default().fg(Color::Black).bg(Color::Rgb(255, 140, 50)).add_modifier(Modifier::BOLD)),
-        Span::styled(" Replay   ", Style::default().fg(Color::Rgb(170, 175, 190))),
-        Span::styled(" [q] ", Style::default().fg(Color::Black).bg(Color::Rgb(255, 70, 70)).add_modifier(Modifier::BOLD)),
-        Span::styled(" Quit ", Style::default().fg(Color::Rgb(170, 175, 190))),
-    ]);
-
-    f.render_widget(
-        Paragraph::new(vec![controls_line]).alignment(Alignment::Center),
-        chunks[1],
-    );
+    f.render_widget(Paragraph::new(vec![legend]).alignment(Alignment::Center), chunks[1]);
 }
 
 fn format_duration(d: Duration) -> String {

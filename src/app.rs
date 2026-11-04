@@ -21,6 +21,7 @@ pub struct App {
     pub audio: Option<AudioEngine>,
     pub should_quit: bool,
     pub spinner_idx: usize,
+    pub frame_count: u64,
     pub manual_scroll: i32,
     pub auto_scroll: bool,
     pub accept_cookies_requested: bool,
@@ -37,6 +38,7 @@ impl App {
             audio: None,
             should_quit: false,
             spinner_idx: 0,
+            frame_count: 0,
             manual_scroll: 0,
             auto_scroll: true,
             accept_cookies_requested: false,
@@ -65,6 +67,7 @@ impl App {
 
     pub fn tick(&mut self) {
         self.spinner_idx = (self.spinner_idx + 1) % 10;
+        self.frame_count = self.frame_count.wrapping_add(1);
 
         if let Some(ref audio) = self.audio {
             let current_pos = audio.get_pos();
