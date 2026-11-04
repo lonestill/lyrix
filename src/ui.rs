@@ -15,6 +15,9 @@ pub fn render(f: &mut Frame, app: &App) {
         AppStatus::Loading(msg) => {
             render_loading(f, size, app, msg);
         }
+        AppStatus::PromptCookies => {
+            render_cookies_prompt(f, size);
+        }
         AppStatus::Error(err) => {
             render_error(f, size, err);
         }
@@ -22,6 +25,59 @@ pub fn render(f: &mut Frame, app: &App) {
             render_player(f, size, app);
         }
     }
+}
+
+fn render_cookies_prompt(f: &mut Frame, area: Rect) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage(30),
+            Constraint::Length(9),
+            Constraint::Percentage(30),
+        ])
+        .split(area);
+
+    let center = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage(15),
+            Constraint::Percentage(70),
+            Constraint::Percentage(15),
+        ])
+        .split(chunks[1]);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Double)
+        .border_style(Style::default().fg(Color::Yellow))
+        .title(" 🔞 AGE VERIFICATION REQUIRED ")
+        .title_alignment(Alignment::Center);
+
+    let text = vec![
+        Line::from(Span::styled(
+            "This YouTube track is marked 18+ and requires authentication.",
+            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Import session cookies from Chrome to unlock playback?",
+            Style::default().fg(Color::Cyan),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(" [y / Enter] ", Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD)),
+            Span::styled(" Yes, use Chrome   ", Style::default().fg(Color::Green)),
+            Span::styled(" [n / Esc] ", Style::default().fg(Color::Black).bg(Color::DarkGray)),
+            Span::styled(" Cancel", Style::default().fg(Color::Gray)),
+        ]),
+    ];
+
+    let p = Paragraph::new(text)
+        .block(block)
+        .alignment(Alignment::Center);
+
+    f.render_widget(Clear, center[1]);
+    f.render_widget(p, center[1]);
 }
 
 fn render_loading(f: &mut Frame, area: Rect, app: &App, msg: &str) {

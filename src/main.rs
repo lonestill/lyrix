@@ -47,6 +47,7 @@ struct Cli {
 
 enum WorkerMessage {
     Status(String),
+    NeedsCookies,
     Loaded {
         info: ytdl::TrackInfo,
         lyrics: Vec<lyrics::LyricLine>,
@@ -59,6 +60,59 @@ fn get_cache_dir() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("/tmp"))
         .join("lyrix")
+}
+
+fn spawn_loader(
+    tx: mpsc::Sender<WorkerMessage>,
+    query: String,
+    cache_dir: PathBuf,
+    opts: YtDlpOptions,
+) {
+    tokio::spawn(async move {
+        let _ = tx.send(WorkerMessage::Status("Resolving YouTube metadata...".to_string()));
+
+        let track_info = match ytdl::fetch_track_info(&query, &opts) {
+            Ok(info) => info,
+            Err(e) => {
+                let err_str = format!("{:#}", e);
+                if err_str == "AGE_RESTRICTED" && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
+                    let _ = tx.send(WorkerMessage::NeedsCookies);
+                } else {
+                    let _ = tx.send(WorkerMessage::Error(err_str));
+                }
+                return;
+            }
+        };
+
+        let _ = tx.send(WorkerMessage::Status(format!(
+            "Searching lyrics for '{} - {}'...",
+            track_info.artist, track_info.title
+        )));
+
+        let lyrics_result = lyrics::load_lyrics(&track_info, &cache_dir, &opts).await;
+        let lyrics = lyrics_result.unwrap_or_default();
+
+        let _ = tx.send(WorkerMessage::Status("Buffering / downloading audio track...".to_string()));
+
+        let audio_path = match ytdl::download_audio(&track_info, &cache_dir, &opts) {
+            Ok(p) => p,
+            Err(e) => {
+                let err_str = format!("{:#}", e);
+                if err_str == "AGE_RESTRICTED" && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
+                    let _ = tx.send(WorkerMessage::NeedsCookies);
+                } else {
+                    let _ = tx.send(WorkerMessage::Error(err_str));
+                }
+                return;
+            }
+        };
+
+        let _ = tx.send(WorkerMessage::Loaded {
+            info: track_info,
+            lyrics,
+            audio_path,
+        });
+    });
 }
 
 #[tokio::main]
@@ -91,59 +145,33 @@ async fn main() -> Result<()> {
 
     let (tx, rx) = mpsc::channel::<WorkerMessage>();
 
-    let worker_query = query_str.clone();
-    let worker_cache_dir = cache_dir.clone();
     let ytdl_opts = YtDlpOptions {
         cookies_browser: cli.cookies_from_browser,
         cookies_file: cli.cookies,
     };
 
-    // Spawn background worker for fetching & downloading
-    tokio::spawn(async move {
-        let _ = tx.send(WorkerMessage::Status("Resolving YouTube metadata...".to_string()));
-
-        let track_info = match ytdl::fetch_track_info(&worker_query, &ytdl_opts) {
-            Ok(info) => info,
-            Err(e) => {
-                let _ = tx.send(WorkerMessage::Error(format!("{:#}", e)));
-                return;
-            }
-        };
-
-        let _ = tx.send(WorkerMessage::Status(format!(
-            "Searching lyrics for '{} - {}'...",
-            track_info.artist, track_info.title
-        )));
-
-        let lyrics_result = lyrics::load_lyrics(&track_info, &worker_cache_dir, &ytdl_opts).await;
-        let lyrics = lyrics_result.unwrap_or_default();
-
-        let _ = tx.send(WorkerMessage::Status("Buffering / downloading audio track...".to_string()));
-
-        let audio_path = match ytdl::download_audio(&track_info, &worker_cache_dir, &ytdl_opts) {
-            Ok(p) => p,
-            Err(e) => {
-                let _ = tx.send(WorkerMessage::Error(format!("{:#}", e)));
-                return;
-            }
-        };
-
-        let _ = tx.send(WorkerMessage::Loaded {
-            info: track_info,
-            lyrics,
-            audio_path,
-        });
-    });
+    spawn_loader(tx.clone(), query_str.clone(), cache_dir.clone(), ytdl_opts.clone());
 
     let tick_rate = Duration::from_millis(33);
 
     // Event Loop
     while !app.should_quit {
+        // Handle cookie prompt acceptance
+        if app.accept_cookies_requested {
+            app.accept_cookies_requested = false;
+            let mut chrome_opts = ytdl_opts.clone();
+            chrome_opts.cookies_browser = Some("chrome".to_string());
+            spawn_loader(tx.clone(), query_str.clone(), cache_dir.clone(), chrome_opts);
+        }
+
         // Check worker messages
         while let Ok(msg) = rx.try_recv() {
             match msg {
                 WorkerMessage::Status(s) => {
                     app.set_loading(&s);
+                }
+                WorkerMessage::NeedsCookies => {
+                    app.set_prompt_cookies();
                 }
                 WorkerMessage::Loaded {
                     info,

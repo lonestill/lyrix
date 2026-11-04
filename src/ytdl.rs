@@ -59,10 +59,18 @@ fn apply_options(cmd: &mut Command, opts: &YtDlpOptions) {
     }
 }
 
-fn clean_ytdl_error(raw_stderr: &str) -> String {
+pub fn is_age_restriction_error(raw_stderr: &str) -> bool {
     let lower = raw_stderr.to_lowercase();
-    if lower.contains("sign in to confirm your age") || lower.contains("age-restricted") {
-        return "YouTube requires age verification (18+).\nRun with: lyrix --cookies-from-browser chrome \"<query>\"".to_string();
+    lower.contains("sign in to confirm your age")
+        || lower.contains("age-restricted")
+        || lower.contains("requires account age-verification")
+        || (lower.contains("requested format is not available") && lower.contains("auth"))
+}
+
+pub fn clean_ytdl_error(raw_stderr: &str) -> String {
+    let lower = raw_stderr.to_lowercase();
+    if is_age_restriction_error(raw_stderr) {
+        return "AGE_RESTRICTED".to_string();
     }
     if lower.contains("too many requests") || lower.contains("http error 429") {
         return "YouTube HTTP 429: Too Many Requests from this IP.".to_string();
@@ -71,7 +79,6 @@ fn clean_ytdl_error(raw_stderr: &str) -> String {
         return "Video is unavailable or private.".to_string();
     }
 
-    // Return the first non-empty error line
     for line in raw_stderr.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("ERROR:") {
@@ -165,7 +172,7 @@ pub fn download_audio(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpOptions) -
     let mut cmd = Command::new("yt-dlp");
     cmd.args([
         "-f",
-        "ba[ext=m4a]/ba",
+        "ba[ext=m4a]/ba/b",
         "--extract-audio",
         "--no-warnings",
         "--quiet",

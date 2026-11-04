@@ -7,6 +7,7 @@ use std::time::Duration;
 #[derive(Debug, PartialEq, Eq)]
 pub enum AppStatus {
     Loading(String),
+    PromptCookies,
     Ready,
     Error(String),
 }
@@ -21,6 +22,7 @@ pub struct App {
     pub spinner_idx: usize,
     pub manual_scroll: i32,
     pub auto_scroll: bool,
+    pub accept_cookies_requested: bool,
 }
 
 impl App {
@@ -35,11 +37,16 @@ impl App {
             spinner_idx: 0,
             manual_scroll: 0,
             auto_scroll: true,
+            accept_cookies_requested: false,
         }
     }
 
     pub fn set_loading(&mut self, msg: &str) {
         self.status = AppStatus::Loading(msg.to_string());
+    }
+
+    pub fn set_prompt_cookies(&mut self) {
+        self.status = AppStatus::PromptCookies;
     }
 
     pub fn set_ready(&mut self, info: TrackInfo, lyrics: Vec<LyricLine>, audio: AudioEngine) {
@@ -91,6 +98,25 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if self.status == AppStatus::PromptCookies {
+            match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                    self.accept_cookies_requested = true;
+                    self.set_loading("Extracting Chrome cookies to unlock 18+ track...");
+                    return;
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                    self.set_error("Age verification canceled by user.");
+                    return;
+                }
+                KeyCode::Char('q') => {
+                    self.should_quit = true;
+                    return;
+                }
+                _ => return,
+            }
+        }
+
         let total = self.total_duration();
 
         match key.code {
