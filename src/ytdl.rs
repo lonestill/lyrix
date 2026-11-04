@@ -1,6 +1,5 @@
 use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
-use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -34,26 +33,9 @@ struct YtDlpJson {
     url: Option<String>,
 }
 
-pub fn detect_local_proxy() -> Option<String> {
-    for var in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
-        if let Ok(proxy) = std::env::var(var) {
-            if !proxy.trim().is_empty() {
-                return Some(proxy);
-            }
-        }
-    }
-
-    // Common local SOCKS5 proxy ports (tpws, zapret, v2ray, clash)
-    let probe_ports = [54000, 1080, 7890, 10808];
-    for port in probe_ports {
-        if let Ok(addr) = format!("127.0.0.1:{}", port).parse::<SocketAddr>() {
-            if TcpStream::connect_timeout(&addr, Duration::from_millis(40)).is_ok() {
-                return Some(format!("socks5://127.0.0.1:{}", port));
-            }
-        }
-    }
-
-    None
+pub struct FetchResult {
+    pub info: TrackInfo,
+    pub audio_path: PathBuf,
 }
 
 pub fn resolve_query(query: &str) -> String {
@@ -77,8 +59,6 @@ pub fn resolve_query(query: &str) -> String {
 fn apply_options(cmd: &mut Command, opts: &YtDlpOptions, cache_dir: &Path) {
     if let Some(ref proxy) = opts.proxy {
         cmd.args(["--proxy", proxy]);
-    } else if let Some(detected) = detect_local_proxy() {
-        cmd.args(["--proxy", &detected]);
     }
 
     let cached_cookies = cache_dir.join("cookies.txt");
@@ -125,17 +105,32 @@ pub fn clean_ytdl_error(raw_stderr: &str) -> String {
     raw_stderr.lines().next().unwrap_or("Unknown yt-dlp error").trim().to_string()
 }
 
-pub fn fetch_track_info(query: &str, cache_dir: &Path, opts: &YtDlpOptions) -> Result<TrackInfo> {
+pub fn fetch_and_download(
+    query: &str,
+    cache_dir: &Path,
+    opts: &YtDlpOptions,
+) -> Result<FetchResult> {
     let target = resolve_query(query);
+    let audio_dir = cache_dir.join("audio");
+    std::fs::create_dir_all(&audio_dir)?;
+
+    let output_template = audio_dir.join("%(id)s.%(ext)s");
 
     let mut cmd = Command::new("yt-dlp");
     cmd.args([
-        "--dump-json",
-        "--flat-playlist",
+        "--no-playlist",
+        "-f",
+        "ba[ext=m4a]/ba/b[height<=360]/b",
+        "--extract-audio",
+        "--audio-format",
+        "mp3",
+        "--audio-quality",
+        "5",
+        "--print-json",
         "--no-warnings",
         "--quiet",
-        "--default-search",
-        "ytsearch",
+        "-o",
+        output_template.to_str().unwrap(),
         &target,
     ]);
     apply_options(&mut cmd, opts, cache_dir);
@@ -151,28 +146,27 @@ pub fn fetch_track_info(query: &str, cache_dir: &Path, opts: &YtDlpOptions) -> R
         if is_auth_needed_error(&err) && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
             let mut retry_opts = opts.clone();
             retry_opts.cookies_browser = Some("chrome".to_string());
-            return fetch_track_info(query, cache_dir, &retry_opts);
+            return fetch_and_download(query, cache_dir, &retry_opts);
         }
         return Err(anyhow!(clean_ytdl_error(&err)));
     }
 
     let stdout_str = String::from_utf8_lossy(&output.stdout);
     let first_line = match stdout_str.lines().find(|line| !line.trim().is_empty()) {
-        Some(line) => line.to_string(),
+        Some(line) => line,
         None => {
-            // YouTube SafeSearch silently drops queries with profanity for guest users.
             if opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
                 let mut retry_opts = opts.clone();
                 retry_opts.cookies_browser = Some("chrome".to_string());
-                if let Ok(info) = fetch_track_info(query, cache_dir, &retry_opts) {
-                    return Ok(info);
+                if let Ok(res) = fetch_and_download(query, cache_dir, &retry_opts) {
+                    return Ok(res);
                 }
             }
             return Err(anyhow!("No videos found on YouTube for '{}'. Check spelling or keywords.", query));
         }
     };
 
-    let parsed: YtDlpJson = serde_json::from_str(&first_line)
+    let parsed: YtDlpJson = serde_json::from_str(first_line)
         .context("Failed to parse yt-dlp JSON metadata")?;
 
     let id = parsed
@@ -196,69 +190,33 @@ pub fn fetch_track_info(query: &str, cache_dir: &Path, opts: &YtDlpOptions) -> R
         .or(parsed.url)
         .unwrap_or_else(|| format!("https://www.youtube.com/watch?v={}", id));
 
-    Ok(TrackInfo {
-        id,
-        title,
-        artist,
-        duration,
-        url,
-    })
-}
-
-pub fn download_audio(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpOptions) -> Result<PathBuf> {
-    let audio_dir = cache_dir.join("audio");
-    std::fs::create_dir_all(&audio_dir)?;
-
-    let target_mp3 = audio_dir.join(format!("{}.mp3", info.id));
-    if target_mp3.exists() {
-        if let Ok(meta) = std::fs::metadata(&target_mp3) {
-            if meta.len() > 1024 {
-                return Ok(target_mp3);
-            }
-        }
-    }
-
-    let output_template = audio_dir.join(format!("{}.%(ext)s", info.id));
-
-    let mut cmd = Command::new("yt-dlp");
-    cmd.args([
-        "-f",
-        "ba[ext=m4a]/ba/b[height<=360]/b",
-        "--extract-audio",
-        "--audio-format",
-        "mp3",
-        "--audio-quality",
-        "5",
-        "--no-warnings",
-        "--quiet",
-        "-o",
-        output_template.to_str().unwrap(),
-        &info.url,
-    ]);
-    apply_options(&mut cmd, opts, cache_dir);
-
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-
-    let output = cmd.output().context("Failed to run yt-dlp for audio download")?;
-
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        if is_auth_needed_error(&err) && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
-            let mut retry_opts = opts.clone();
-            retry_opts.cookies_browser = Some("chrome".to_string());
-            return download_audio(info, cache_dir, &retry_opts);
-        }
-        return Err(anyhow!(clean_ytdl_error(&err)));
-    }
-
-    if target_mp3.exists() {
-        return Ok(target_mp3);
+    let audio_path = audio_dir.join(format!("{}.mp3", id));
+    if audio_path.exists() {
+        return Ok(FetchResult {
+            info: TrackInfo {
+                id,
+                title,
+                artist,
+                duration,
+                url,
+            },
+            audio_path,
+        });
     }
 
     for ext in ["mp3", "opus", "ogg", "wav", "m4a", "aac"] {
-        let candidate = audio_dir.join(format!("{}.{}", info.id, ext));
+        let candidate = audio_dir.join(format!("{}.{}", id, ext));
         if candidate.exists() {
-            return Ok(candidate);
+            return Ok(FetchResult {
+                info: TrackInfo {
+                    id,
+                    title,
+                    artist,
+                    duration,
+                    url,
+                },
+                audio_path: candidate,
+            });
         }
     }
 

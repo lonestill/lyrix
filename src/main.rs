@@ -78,10 +78,10 @@ fn spawn_loader(
     opts: YtDlpOptions,
 ) {
     tokio::spawn(async move {
-        let _ = tx.send(WorkerMessage::Status("Resolving YouTube track...".to_string()));
+        let _ = tx.send(WorkerMessage::Status("Buffering track from YouTube...".to_string()));
 
-        let track_info = match ytdl::fetch_track_info(&query, &cache_dir, &opts) {
-            Ok(info) => info,
+        let fetched = match ytdl::fetch_and_download(&query, &cache_dir, &opts) {
+            Ok(res) => res,
             Err(e) => {
                 let err_str = format!("{:#}", e);
                 if err_str == "AUTH_NEEDED" && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
@@ -94,41 +94,20 @@ fn spawn_loader(
         };
 
         let _ = tx.send(WorkerMessage::Status(format!(
-            "Buffering '{}'...",
-            track_info.title
+            "Searching lyrics for '{}'...",
+            fetched.info.title
         )));
 
-        // Run lyrics fetching in parallel with audio download
-        let lyrics_task = {
-            let info = track_info.clone();
-            let q = query.clone();
-            let c_dir = cache_dir.clone();
-            let o = opts.clone();
-            tokio::spawn(async move {
-                lyrics::load_lyrics(&info, &q, &c_dir, &o).await.unwrap_or_default()
-            })
+        let (lyrics, is_synced) = match lyrics::load_lyrics(&fetched.info, &query, &cache_dir, &opts).await {
+            Ok(res) => res,
+            Err(_) => (Vec::new(), false),
         };
-
-        let audio_path = match ytdl::download_audio(&track_info, &cache_dir, &opts) {
-            Ok(p) => p,
-            Err(e) => {
-                let err_str = format!("{:#}", e);
-                if err_str == "AUTH_NEEDED" && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
-                    let _ = tx.send(WorkerMessage::NeedsCookies);
-                } else {
-                    let _ = tx.send(WorkerMessage::Error(err_str));
-                }
-                return;
-            }
-        };
-
-        let (lyrics, is_synced) = lyrics_task.await.unwrap_or_default();
 
         let _ = tx.send(WorkerMessage::Loaded {
-            info: track_info,
+            info: fetched.info,
             lyrics,
             is_synced,
-            audio_path,
+            audio_path: fetched.audio_path,
         });
     });
 }
