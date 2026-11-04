@@ -43,6 +43,10 @@ struct Cli {
     /// Path to Netscape formatted cookies.txt file
     #[arg(long)]
     cookies: Option<PathBuf>,
+
+    /// Disable auto-using saved browser cookies
+    #[arg(long)]
+    no_cookies: bool,
 }
 
 enum WorkerMessage {
@@ -76,7 +80,7 @@ fn spawn_loader(
             Ok(info) => info,
             Err(e) => {
                 let err_str = format!("{:#}", e);
-                if err_str == "AGE_RESTRICTED" && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
+                if err_str == "AUTH_NEEDED" && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
                     let _ = tx.send(WorkerMessage::NeedsCookies);
                 } else {
                     let _ = tx.send(WorkerMessage::Error(err_str));
@@ -101,7 +105,7 @@ fn spawn_loader(
             Ok(p) => p,
             Err(e) => {
                 let err_str = format!("{:#}", e);
-                if err_str == "AGE_RESTRICTED" && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
+                if err_str == "AUTH_NEEDED" && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
                     let _ = tx.send(WorkerMessage::NeedsCookies);
                 } else {
                     let _ = tx.send(WorkerMessage::Error(err_str));
@@ -147,10 +151,19 @@ async fn main() -> Result<()> {
     }
     std::fs::create_dir_all(&cache_dir)?;
 
+    let remember_file = cache_dir.join("use_chrome_cookies");
+    let auto_chrome = !cli.no_cookies && (remember_file.exists() || cli.cookies_from_browser.as_deref() == Some("chrome"));
+
+    let initial_browser = if auto_chrome {
+        Some("chrome".to_string())
+    } else {
+        cli.cookies_from_browser
+    };
+
     let (tx, rx) = mpsc::channel::<WorkerMessage>();
 
     let ytdl_opts = YtDlpOptions {
-        cookies_browser: cli.cookies_from_browser,
+        cookies_browser: initial_browser,
         cookies_file: cli.cookies,
     };
 
@@ -163,6 +176,7 @@ async fn main() -> Result<()> {
         // Handle cookie prompt acceptance
         if app.accept_cookies_requested {
             app.accept_cookies_requested = false;
+            let _ = std::fs::write(&remember_file, "1");
             let mut chrome_opts = ytdl_opts.clone();
             chrome_opts.cookies_browser = Some("chrome".to_string());
             spawn_loader(tx.clone(), query_str.clone(), cache_dir.clone(), chrome_opts);

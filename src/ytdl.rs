@@ -59,18 +59,21 @@ fn apply_options(cmd: &mut Command, opts: &YtDlpOptions) {
     }
 }
 
-pub fn is_age_restriction_error(raw_stderr: &str) -> bool {
+pub fn is_auth_needed_error(raw_stderr: &str) -> bool {
     let lower = raw_stderr.to_lowercase();
-    lower.contains("sign in to confirm your age")
+    lower.contains("sign in to confirm")
+        || lower.contains("not a bot")
         || lower.contains("age-restricted")
         || lower.contains("requires account age-verification")
+        || lower.contains("--cookies-from-browser")
+        || lower.contains("bot detection")
         || (lower.contains("requested format is not available") && lower.contains("auth"))
 }
 
 pub fn clean_ytdl_error(raw_stderr: &str) -> String {
     let lower = raw_stderr.to_lowercase();
-    if is_age_restriction_error(raw_stderr) {
-        return "AGE_RESTRICTED".to_string();
+    if is_auth_needed_error(raw_stderr) {
+        return "AUTH_NEEDED".to_string();
     }
     if lower.contains("too many requests") || lower.contains("http error 429") {
         return "YouTube HTTP 429: Too Many Requests from this IP.".to_string();

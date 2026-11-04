@@ -50,17 +50,17 @@ fn render_cookies_prompt(f: &mut Frame, area: Rect) {
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
         .border_style(Style::default().fg(Color::Yellow))
-        .title(" 🔞 AGE VERIFICATION REQUIRED ")
+        .title(" 🛡 YOUTUBE VERIFICATION REQUIRED ")
         .title_alignment(Alignment::Center);
 
     let text = vec![
         Line::from(Span::styled(
-            "This YouTube track is marked 18+ and requires authentication.",
+            "YouTube requested verification (bot detection or 18+ limit).",
             Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
         Line::from(Span::styled(
-            "Import session cookies from Chrome to unlock playback?",
+            "Authorize playback using session cookies from Chrome?",
             Style::default().fg(Color::Cyan),
         )),
         Line::from(""),
