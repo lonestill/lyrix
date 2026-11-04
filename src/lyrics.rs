@@ -169,7 +169,7 @@ pub async fn fetch_lyrics_online(client: &reqwest::Client, title: &str, artist: 
     None
 }
 
-pub async fn load_lyrics(info: &TrackInfo, cache_dir: &Path) -> Result<Vec<LyricLine>> {
+pub async fn load_lyrics(info: &TrackInfo, cache_dir: &Path, opts: &crate::ytdl::YtDlpOptions) -> Result<Vec<LyricLine>> {
     let lyrics_dir = cache_dir.join("lyrics");
     let _ = std::fs::create_dir_all(&lyrics_dir);
 
@@ -208,7 +208,7 @@ pub async fn load_lyrics(info: &TrackInfo, cache_dir: &Path) -> Result<Vec<Lyric
     }
 
     // Fallback: YouTube subtitles
-    if let Some(vtt_text) = crate::ytdl::fetch_youtube_subtitles(info, cache_dir) {
+    if let Some(vtt_text) = crate::ytdl::fetch_youtube_subtitles(info, cache_dir, opts) {
         let parsed = parse_vtt(&vtt_text);
         if !parsed.is_empty() {
             return Ok(parsed);

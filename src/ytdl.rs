@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -11,6 +11,12 @@ pub struct TrackInfo {
     pub artist: String,
     pub duration: Duration,
     pub url: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct YtDlpOptions {
+    pub cookies_browser: Option<String>,
+    pub cookies_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -44,28 +50,65 @@ pub fn resolve_query(query: &str) -> String {
     }
 }
 
-pub fn fetch_track_info(query: &str) -> Result<TrackInfo> {
+fn apply_options(cmd: &mut Command, opts: &YtDlpOptions) {
+    if let Some(ref browser) = opts.cookies_browser {
+        cmd.args(["--cookies-from-browser", browser]);
+    }
+    if let Some(ref file) = opts.cookies_file {
+        cmd.args(["--cookies", file.to_str().unwrap_or("")]);
+    }
+}
+
+fn clean_ytdl_error(raw_stderr: &str) -> String {
+    let lower = raw_stderr.to_lowercase();
+    if lower.contains("sign in to confirm your age") || lower.contains("age-restricted") {
+        return "YouTube requires age verification (18+).\nRun with: lyrix --cookies-from-browser chrome \"<query>\"".to_string();
+    }
+    if lower.contains("too many requests") || lower.contains("http error 429") {
+        return "YouTube HTTP 429: Too Many Requests from this IP.".to_string();
+    }
+    if lower.contains("video unavailable") {
+        return "Video is unavailable or private.".to_string();
+    }
+
+    // Return the first non-empty error line
+    for line in raw_stderr.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("ERROR:") {
+            return trimmed.trim_start_matches("ERROR:").trim().to_string();
+        }
+    }
+
+    raw_stderr.lines().next().unwrap_or("Unknown yt-dlp error").trim().to_string()
+}
+
+pub fn fetch_track_info(query: &str, opts: &YtDlpOptions) -> Result<TrackInfo> {
     let target = resolve_query(query);
 
-    let output = Command::new("yt-dlp")
-        .args([
-            "--dump-json",
-            "--flat-playlist",
-            "--no-warnings",
-            "--default-search",
-            "ytsearch",
-            &target,
-        ])
+    let mut cmd = Command::new("yt-dlp");
+    cmd.args([
+        "--dump-json",
+        "--flat-playlist",
+        "--no-warnings",
+        "--quiet",
+        "--default-search",
+        "ytsearch",
+        &target,
+    ]);
+    apply_options(&mut cmd, opts);
+
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let output = cmd
         .output()
         .context("Failed to execute yt-dlp. Make sure yt-dlp is installed and in PATH.")?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow!("yt-dlp failed to resolve track info: {}", err.trim()));
+        return Err(anyhow!(clean_ytdl_error(&err)));
     }
 
     let stdout_str = String::from_utf8_lossy(&output.stdout);
-    // When using ytsearch1:, yt-dlp might output one JSON object per line; take the first
     let first_line = stdout_str
         .lines()
         .find(|line| !line.trim().is_empty())
@@ -80,7 +123,6 @@ pub fn fetch_track_info(query: &str) -> Result<TrackInfo> {
 
     let title = parsed.title.unwrap_or_else(|| "Unknown Title".to_string());
 
-    // Guess artist: parsed.artist -> parsed.creator -> parsed.uploader -> parsed.channel -> guess from title
     let artist = parsed
         .artist
         .or(parsed.creator)
@@ -105,7 +147,7 @@ pub fn fetch_track_info(query: &str) -> Result<TrackInfo> {
     })
 }
 
-pub fn download_audio(info: &TrackInfo, cache_dir: &Path) -> Result<PathBuf> {
+pub fn download_audio(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpOptions) -> Result<PathBuf> {
     let audio_dir = cache_dir.join("audio");
     std::fs::create_dir_all(&audio_dir)?;
 
@@ -120,24 +162,28 @@ pub fn download_audio(info: &TrackInfo, cache_dir: &Path) -> Result<PathBuf> {
 
     let output_template = audio_dir.join(format!("{}.%(ext)s", info.id));
 
-    let status = Command::new("yt-dlp")
-        .args([
-            "-f",
-            "ba[ext=m4a]/ba",
-            "--extract-audio",
-            "--no-warnings",
-            "-o",
-            output_template.to_str().unwrap(),
-            &info.url,
-        ])
-        .status()
-        .context("Failed to run yt-dlp for audio download")?;
+    let mut cmd = Command::new("yt-dlp");
+    cmd.args([
+        "-f",
+        "ba[ext=m4a]/ba",
+        "--extract-audio",
+        "--no-warnings",
+        "--quiet",
+        "-o",
+        output_template.to_str().unwrap(),
+        &info.url,
+    ]);
+    apply_options(&mut cmd, opts);
 
-    if !status.success() {
-        return Err(anyhow!("yt-dlp failed to download audio stream"));
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let output = cmd.output().context("Failed to run yt-dlp for audio download")?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow!(clean_ytdl_error(&err)));
     }
 
-    // Locate downloaded file (could be .m4a or .opus or .mp3)
     if target_m4a.exists() {
         return Ok(target_m4a);
     }
@@ -152,34 +198,36 @@ pub fn download_audio(info: &TrackInfo, cache_dir: &Path) -> Result<PathBuf> {
     Err(anyhow!("Downloaded audio file not found in {}", audio_dir.display()))
 }
 
-pub fn fetch_youtube_subtitles(info: &TrackInfo, cache_dir: &Path) -> Option<String> {
+pub fn fetch_youtube_subtitles(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpOptions) -> Option<String> {
     let sub_dir = cache_dir.join("subs");
     let _ = std::fs::create_dir_all(&sub_dir);
 
     let output_template = sub_dir.join(format!("{}.%(ext)s", info.id));
 
-    let status = Command::new("yt-dlp")
-        .args([
-            "--write-auto-subs",
-            "--write-subs",
-            "--skip-download",
-            "--sub-langs",
-            "en,ru",
-            "--sub-format",
-            "vtt",
-            "--no-warnings",
-            "-o",
-            output_template.to_str().unwrap(),
-            &info.url,
-        ])
-        .status()
-        .ok()?;
+    let mut cmd = Command::new("yt-dlp");
+    cmd.args([
+        "--write-auto-subs",
+        "--write-subs",
+        "--skip-download",
+        "--sub-langs",
+        "en,ru",
+        "--sub-format",
+        "vtt",
+        "--no-warnings",
+        "--quiet",
+        "-o",
+        output_template.to_str().unwrap(),
+        &info.url,
+    ]);
+    apply_options(&mut cmd, opts);
 
-    if !status.success() {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
         return None;
     }
 
-    // Look for generated vtt files
     let en_vtt = sub_dir.join(format!("{}.en.vtt", info.id));
     if en_vtt.exists() {
         return std::fs::read_to_string(en_vtt).ok();

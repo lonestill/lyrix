@@ -77,18 +77,18 @@ fn render_error(f: &mut Frame, area: Rect, err: &str) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Percentage(35),
-            Constraint::Length(8),
-            Constraint::Percentage(35),
+            Constraint::Percentage(25),
+            Constraint::Min(10),
+            Constraint::Percentage(25),
         ])
         .split(area);
 
     let center = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
-            Constraint::Percentage(20),
-            Constraint::Percentage(60),
-            Constraint::Percentage(20),
+            Constraint::Percentage(15),
+            Constraint::Percentage(70),
+            Constraint::Percentage(15),
         ])
         .split(chunks[1]);
 
@@ -109,7 +109,8 @@ fn render_error(f: &mut Frame, area: Rect, err: &str) {
 
     let p = Paragraph::new(text)
         .block(block)
-        .alignment(Alignment::Center);
+        .alignment(Alignment::Center)
+        .wrap(ratatui::widgets::Wrap { trim: true });
 
     f.render_widget(Clear, center[1]);
     f.render_widget(p, center[1]);

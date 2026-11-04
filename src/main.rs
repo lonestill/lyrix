@@ -19,6 +19,7 @@ use std::io::stdout;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
+use ytdl::YtDlpOptions;
 
 #[derive(Parser, Debug)]
 #[command(name = "lyrix", version = "0.1.0", about = "Terminal Karaoke & YouTube Music Player")]
@@ -34,6 +35,14 @@ struct Cli {
     /// Initial volume percentage (0 - 100)
     #[arg(short, long, default_value_t = 80)]
     volume: u32,
+
+    /// Pass browser name to extract cookies for age-restricted / auth tracks (e.g. "chrome", "safari")
+    #[arg(long)]
+    cookies_from_browser: Option<String>,
+
+    /// Path to Netscape formatted cookies.txt file
+    #[arg(long)]
+    cookies: Option<PathBuf>,
 }
 
 enum WorkerMessage {
@@ -82,17 +91,21 @@ async fn main() -> Result<()> {
 
     let (tx, rx) = mpsc::channel::<WorkerMessage>();
 
-    // Spawn background worker for fetching & downloading
     let worker_query = query_str.clone();
     let worker_cache_dir = cache_dir.clone();
+    let ytdl_opts = YtDlpOptions {
+        cookies_browser: cli.cookies_from_browser,
+        cookies_file: cli.cookies,
+    };
 
+    // Spawn background worker for fetching & downloading
     tokio::spawn(async move {
         let _ = tx.send(WorkerMessage::Status("Resolving YouTube metadata...".to_string()));
 
-        let track_info = match ytdl::fetch_track_info(&worker_query) {
+        let track_info = match ytdl::fetch_track_info(&worker_query, &ytdl_opts) {
             Ok(info) => info,
             Err(e) => {
-                let _ = tx.send(WorkerMessage::Error(format!("Metadata error: {:#}", e)));
+                let _ = tx.send(WorkerMessage::Error(format!("{:#}", e)));
                 return;
             }
         };
@@ -102,15 +115,15 @@ async fn main() -> Result<()> {
             track_info.artist, track_info.title
         )));
 
-        let lyrics_result = lyrics::load_lyrics(&track_info, &worker_cache_dir).await;
+        let lyrics_result = lyrics::load_lyrics(&track_info, &worker_cache_dir, &ytdl_opts).await;
         let lyrics = lyrics_result.unwrap_or_default();
 
         let _ = tx.send(WorkerMessage::Status("Buffering / downloading audio track...".to_string()));
 
-        let audio_path = match ytdl::download_audio(&track_info, &worker_cache_dir) {
+        let audio_path = match ytdl::download_audio(&track_info, &worker_cache_dir, &ytdl_opts) {
             Ok(p) => p,
             Err(e) => {
-                let _ = tx.send(WorkerMessage::Error(format!("Download error: {:#}", e)));
+                let _ = tx.send(WorkerMessage::Error(format!("{:#}", e)));
                 return;
             }
         };
