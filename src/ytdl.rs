@@ -158,11 +158,11 @@ pub fn download_audio(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpOptions) -
     let audio_dir = cache_dir.join("audio");
     std::fs::create_dir_all(&audio_dir)?;
 
-    let target_m4a = audio_dir.join(format!("{}.m4a", info.id));
-    if target_m4a.exists() {
-        if let Ok(meta) = std::fs::metadata(&target_m4a) {
+    let target_mp3 = audio_dir.join(format!("{}.mp3", info.id));
+    if target_mp3.exists() {
+        if let Ok(meta) = std::fs::metadata(&target_mp3) {
             if meta.len() > 1024 {
-                return Ok(target_m4a);
+                return Ok(target_mp3);
             }
         }
     }
@@ -172,8 +172,10 @@ pub fn download_audio(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpOptions) -
     let mut cmd = Command::new("yt-dlp");
     cmd.args([
         "-f",
-        "ba[ext=m4a]/ba/b",
+        "ba/b",
         "--extract-audio",
+        "--audio-format",
+        "mp3",
         "--no-warnings",
         "--quiet",
         "-o",
@@ -191,11 +193,11 @@ pub fn download_audio(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpOptions) -
         return Err(anyhow!(clean_ytdl_error(&err)));
     }
 
-    if target_m4a.exists() {
-        return Ok(target_m4a);
+    if target_mp3.exists() {
+        return Ok(target_mp3);
     }
 
-    for ext in ["opus", "mp3", "webm", "aac", "ogg"] {
+    for ext in ["mp3", "opus", "ogg", "wav", "m4a", "aac"] {
         let candidate = audio_dir.join(format!("{}.{}", info.id, ext));
         if candidate.exists() {
             return Ok(candidate);
