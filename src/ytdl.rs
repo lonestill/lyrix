@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -17,6 +18,7 @@ pub struct TrackInfo {
 pub struct YtDlpOptions {
     pub cookies_browser: Option<String>,
     pub cookies_file: Option<PathBuf>,
+    pub proxy: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -30,6 +32,28 @@ struct YtDlpJson {
     duration: Option<f64>,
     webpage_url: Option<String>,
     url: Option<String>,
+}
+
+pub fn detect_local_proxy() -> Option<String> {
+    for var in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
+        if let Ok(proxy) = std::env::var(var) {
+            if !proxy.trim().is_empty() {
+                return Some(proxy);
+            }
+        }
+    }
+
+    // Common local SOCKS5 proxy ports (tpws, zapret, v2ray, clash)
+    let probe_ports = [54000, 1080, 7890, 10808];
+    for port in probe_ports {
+        if let Ok(addr) = format!("127.0.0.1:{}", port).parse::<SocketAddr>() {
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(40)).is_ok() {
+                return Some(format!("socks5://127.0.0.1:{}", port));
+            }
+        }
+    }
+
+    None
 }
 
 pub fn resolve_query(query: &str) -> String {
@@ -50,12 +74,21 @@ pub fn resolve_query(query: &str) -> String {
     }
 }
 
-fn apply_options(cmd: &mut Command, opts: &YtDlpOptions) {
-    if let Some(ref browser) = opts.cookies_browser {
-        cmd.args(["--cookies-from-browser", browser]);
+fn apply_options(cmd: &mut Command, opts: &YtDlpOptions, cache_dir: &Path) {
+    if let Some(ref proxy) = opts.proxy {
+        cmd.args(["--proxy", proxy]);
+    } else if let Some(detected) = detect_local_proxy() {
+        cmd.args(["--proxy", &detected]);
     }
+
+    let cached_cookies = cache_dir.join("cookies.txt");
     if let Some(ref file) = opts.cookies_file {
         cmd.args(["--cookies", file.to_str().unwrap_or("")]);
+    } else if cached_cookies.exists() {
+        cmd.args(["--cookies", cached_cookies.to_str().unwrap()]);
+    } else if let Some(ref browser) = opts.cookies_browser {
+        cmd.args(["--cookies-from-browser", browser]);
+        cmd.args(["--cookies", cached_cookies.to_str().unwrap()]);
     }
 }
 
@@ -92,7 +125,7 @@ pub fn clean_ytdl_error(raw_stderr: &str) -> String {
     raw_stderr.lines().next().unwrap_or("Unknown yt-dlp error").trim().to_string()
 }
 
-pub fn fetch_track_info(query: &str, opts: &YtDlpOptions) -> Result<TrackInfo> {
+pub fn fetch_track_info(query: &str, cache_dir: &Path, opts: &YtDlpOptions) -> Result<TrackInfo> {
     let target = resolve_query(query);
 
     let mut cmd = Command::new("yt-dlp");
@@ -105,7 +138,7 @@ pub fn fetch_track_info(query: &str, opts: &YtDlpOptions) -> Result<TrackInfo> {
         "ytsearch",
         &target,
     ]);
-    apply_options(&mut cmd, opts);
+    apply_options(&mut cmd, opts, cache_dir);
 
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
@@ -118,7 +151,7 @@ pub fn fetch_track_info(query: &str, opts: &YtDlpOptions) -> Result<TrackInfo> {
         if is_auth_needed_error(&err) && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
             let mut retry_opts = opts.clone();
             retry_opts.cookies_browser = Some("chrome".to_string());
-            return fetch_track_info(query, &retry_opts);
+            return fetch_track_info(query, cache_dir, &retry_opts);
         }
         return Err(anyhow!(clean_ytdl_error(&err)));
     }
@@ -128,11 +161,10 @@ pub fn fetch_track_info(query: &str, opts: &YtDlpOptions) -> Result<TrackInfo> {
         Some(line) => line.to_string(),
         None => {
             // YouTube SafeSearch silently drops queries with profanity for guest users.
-            // Retry with Chrome cookies if not already attempted.
             if opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
                 let mut retry_opts = opts.clone();
                 retry_opts.cookies_browser = Some("chrome".to_string());
-                if let Ok(info) = fetch_track_info(query, &retry_opts) {
+                if let Ok(info) = fetch_track_info(query, cache_dir, &retry_opts) {
                     return Ok(info);
                 }
             }
@@ -191,17 +223,19 @@ pub fn download_audio(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpOptions) -
     let mut cmd = Command::new("yt-dlp");
     cmd.args([
         "-f",
-        "ba/b",
+        "ba[ext=m4a]/ba/b[height<=360]/b",
         "--extract-audio",
         "--audio-format",
         "mp3",
+        "--audio-quality",
+        "5",
         "--no-warnings",
         "--quiet",
         "-o",
         output_template.to_str().unwrap(),
         &info.url,
     ]);
-    apply_options(&mut cmd, opts);
+    apply_options(&mut cmd, opts, cache_dir);
 
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
@@ -252,7 +286,7 @@ pub fn fetch_youtube_subtitles(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpO
         output_template.to_str().unwrap(),
         &info.url,
     ]);
-    apply_options(&mut cmd, opts);
+    apply_options(&mut cmd, opts, cache_dir);
 
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 

@@ -47,6 +47,10 @@ struct Cli {
     /// Disable auto-using saved browser cookies
     #[arg(long)]
     no_cookies: bool,
+
+    /// Custom proxy URL (e.g. "socks5://127.0.0.1:54000")
+    #[arg(long)]
+    proxy: Option<String>,
 }
 
 enum WorkerMessage {
@@ -74,9 +78,9 @@ fn spawn_loader(
     opts: YtDlpOptions,
 ) {
     tokio::spawn(async move {
-        let _ = tx.send(WorkerMessage::Status("Resolving YouTube metadata...".to_string()));
+        let _ = tx.send(WorkerMessage::Status("Resolving YouTube track...".to_string()));
 
-        let track_info = match ytdl::fetch_track_info(&query, &opts) {
+        let track_info = match ytdl::fetch_track_info(&query, &cache_dir, &opts) {
             Ok(info) => info,
             Err(e) => {
                 let err_str = format!("{:#}", e);
@@ -90,16 +94,20 @@ fn spawn_loader(
         };
 
         let _ = tx.send(WorkerMessage::Status(format!(
-            "Searching lyrics for '{} - {}'...",
-            track_info.artist, track_info.title
+            "Buffering '{}'...",
+            track_info.title
         )));
 
-        let (lyrics, is_synced) = match lyrics::load_lyrics(&track_info, &query, &cache_dir, &opts).await {
-            Ok(res) => res,
-            Err(_) => (Vec::new(), false),
+        // Run lyrics fetching in parallel with audio download
+        let lyrics_task = {
+            let info = track_info.clone();
+            let q = query.clone();
+            let c_dir = cache_dir.clone();
+            let o = opts.clone();
+            tokio::spawn(async move {
+                lyrics::load_lyrics(&info, &q, &c_dir, &o).await.unwrap_or_default()
+            })
         };
-
-        let _ = tx.send(WorkerMessage::Status("Buffering / downloading audio track...".to_string()));
 
         let audio_path = match ytdl::download_audio(&track_info, &cache_dir, &opts) {
             Ok(p) => p,
@@ -113,6 +121,8 @@ fn spawn_loader(
                 return;
             }
         };
+
+        let (lyrics, is_synced) = lyrics_task.await.unwrap_or_default();
 
         let _ = tx.send(WorkerMessage::Loaded {
             info: track_info,
@@ -168,6 +178,7 @@ async fn main() -> Result<()> {
     let ytdl_opts = YtDlpOptions {
         cookies_browser: initial_browser,
         cookies_file: cli.cookies,
+        proxy: cli.proxy,
     };
 
     spawn_loader(tx.clone(), query_str.clone(), cache_dir.clone(), ytdl_opts.clone());
