@@ -28,6 +28,12 @@ struct LrclibItem {
     plain_lyrics: Option<String>,
 }
 
+fn clean_artist_str(s: &str) -> String {
+    let re = Regex::new(r"(?i)(?:\s*-\s*topic|\s*vevo|official|music|records|channel)$").unwrap();
+    let cleaned = re.replace_all(s.trim(), "");
+    cleaned.trim().to_string()
+}
+
 pub fn clean_title_and_artist(raw_title: &str, raw_artist: &str) -> (String, String) {
     let tag_re = Regex::new(r"(?i)\s*[\(\[](?:official|music|video|audio|lyrics|hd|4k|remaster|remastered|visualizer|clip|prod\.|feat\.|ft\.)[^\)\]]*[\)\]]").unwrap();
     let pipe_re = Regex::new(r"(?i)\s*\|\s*(?:official|music|video|audio|lyrics|hd|4k).*$").unwrap();
@@ -41,17 +47,11 @@ pub fn clean_title_and_artist(raw_title: &str, raw_artist: &str) -> (String, Str
         let artist = artist_part.trim().to_string();
         let title = title_part.trim().to_string();
         if !artist.is_empty() && !title.is_empty() {
-            return (title, artist);
+            return (title, clean_artist_str(&artist));
         }
     }
 
-    let mut artist = raw_artist.trim().to_string();
-    if artist.ends_with(" - Topic") {
-        artist = artist.trim_end_matches(" - Topic").trim().to_string();
-    } else if artist.ends_with("VEVO") {
-        artist = artist.trim_end_matches("VEVO").trim().to_string();
-    }
-
+    let artist = clean_artist_str(raw_artist);
     (cleaned.to_string(), artist)
 }
 
@@ -80,8 +80,7 @@ pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
             let timestamp = Duration::from_millis(minutes * 60_000 + seconds * 1_000 + millis);
             let text = cap.get(4).map_or("", |m| m.as_str()).trim().to_string();
 
-            // Skip tag lines like [ar:Artist], [ti:Title] where text is empty or tag-like
-            if text.is_empty() && line.starts_with("[ar:") || line.starts_with("[ti:") || line.starts_with("[al:") {
+            if text.is_empty() && (line.starts_with("[ar:") || line.starts_with("[ti:") || line.starts_with("[al:")) {
                 continue;
             }
 
@@ -93,8 +92,33 @@ pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
     lines
 }
 
+pub fn generate_paced_lyrics(plain: &str, duration: Duration) -> Vec<LyricLine> {
+    let raw_lines: Vec<&str> = plain
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    if raw_lines.is_empty() {
+        return Vec::new();
+    }
+
+    let total_secs = duration.as_secs_f64();
+    let intro = (total_secs * 0.05).min(5.0);
+    let usable_secs = (total_secs - intro - 2.0).max(1.0);
+    let step = usable_secs / raw_lines.len() as f64;
+
+    raw_lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| LyricLine {
+            timestamp: Duration::from_secs_f64(intro + i as f64 * step),
+            text: text.to_string(),
+        })
+        .collect()
+}
+
 pub fn parse_vtt(raw: &str) -> Vec<LyricLine> {
-    // WebVTT timestamp format: 00:01:23.456 --> 00:01:25.678 or 01:23.456 --> 01:25.678
     let time_re = Regex::new(r"(?:(\d{1,2}):)?(\d{2}):(\d{2})\.(\d{3})\s*-->").unwrap();
     let tag_re = Regex::new(r"<[^>]+>").unwrap();
 
@@ -132,44 +156,45 @@ pub fn parse_vtt(raw: &str) -> Vec<LyricLine> {
     lines
 }
 
-pub async fn fetch_lyrics_online(client: &reqwest::Client, title: &str, artist: &str, query: &str) -> Option<String> {
-    // 1. Try search by query
+enum LrcResult {
+    Synced(String),
+    Plain(String),
+}
+
+async fn search_lrclib(client: &reqwest::Client, query: &str) -> Option<LrcResult> {
     let search_url = format!(
         "https://lrclib.net/api/search?q={}",
         urlencoding::encode(query)
     );
     if let Ok(resp) = client.get(&search_url).header("User-Agent", "lyrix/0.1.0").send().await {
         if let Ok(items) = resp.json::<Vec<LrclibItem>>().await {
-            for item in items {
-                if let Some(synced) = item.synced_lyrics {
+            // First priority: Synced lyrics
+            for item in &items {
+                if let Some(ref synced) = item.synced_lyrics {
                     if !synced.trim().is_empty() {
-                        return Some(synced);
+                        return Some(LrcResult::Synced(synced.clone()));
+                    }
+                }
+            }
+            // Second priority: Plain lyrics
+            for item in &items {
+                if let Some(ref plain) = item.plain_lyrics {
+                    if !plain.trim().is_empty() {
+                        return Some(LrcResult::Plain(plain.clone()));
                     }
                 }
             }
         }
     }
-
-    // 2. Try specific track_name and artist_name
-    let get_url = format!(
-        "https://lrclib.net/api/get?track_name={}&artist_name={}",
-        urlencoding::encode(title),
-        urlencoding::encode(artist)
-    );
-    if let Ok(resp) = client.get(&get_url).header("User-Agent", "lyrix/0.1.0").send().await {
-        if let Ok(item) = resp.json::<LrclibItem>().await {
-            if let Some(synced) = item.synced_lyrics {
-                if !synced.trim().is_empty() {
-                    return Some(synced);
-                }
-            }
-        }
-    }
-
     None
 }
 
-pub async fn load_lyrics(info: &TrackInfo, cache_dir: &Path, opts: &crate::ytdl::YtDlpOptions) -> Result<Vec<LyricLine>> {
+pub async fn load_lyrics(
+    info: &TrackInfo,
+    user_query: &str,
+    cache_dir: &Path,
+    opts: &crate::ytdl::YtDlpOptions,
+) -> Result<(Vec<LyricLine>, bool)> {
     let lyrics_dir = cache_dir.join("lyrics");
     let _ = std::fs::create_dir_all(&lyrics_dir);
 
@@ -178,7 +203,7 @@ pub async fn load_lyrics(info: &TrackInfo, cache_dir: &Path, opts: &crate::ytdl:
         if let Ok(content) = std::fs::read_to_string(&cached_lrc) {
             let lines = parse_lrc(&content);
             if !lines.is_empty() {
-                return Ok(lines);
+                return Ok((lines, true));
             }
         }
     }
@@ -188,22 +213,45 @@ pub async fn load_lyrics(info: &TrackInfo, cache_dir: &Path, opts: &crate::ytdl:
         .timeout(Duration::from_secs(6))
         .build()?;
 
-    // Search attempt A: cleaned artist + title
-    let combined_query = format!("{} {}", cleaned_artist, cleaned_title);
-    if let Some(lrc_text) = fetch_lyrics_online(&client, &cleaned_title, &cleaned_artist, &combined_query).await {
-        let _ = std::fs::write(&cached_lrc, &lrc_text);
-        let parsed = parse_lrc(&lrc_text);
-        if !parsed.is_empty() {
-            return Ok(parsed);
-        }
+    let mut queries = Vec::new();
+
+    // 1. User search query (if not a URL)
+    if !user_query.starts_with("http") {
+        queries.push(user_query.to_string());
     }
 
-    // Search attempt B: raw title
-    if let Some(lrc_text) = fetch_lyrics_online(&client, &cleaned_title, &cleaned_artist, &info.title).await {
-        let _ = std::fs::write(&cached_lrc, &lrc_text);
-        let parsed = parse_lrc(&lrc_text);
-        if !parsed.is_empty() {
-            return Ok(parsed);
+    // 2. Cleaned Artist + Title
+    if !cleaned_artist.is_empty() && !cleaned_title.is_empty() {
+        queries.push(format!("{} {}", cleaned_artist, cleaned_title));
+    }
+
+    // 3. Cleaned Title alone
+    if !cleaned_title.is_empty() && !queries.contains(&cleaned_title) {
+        queries.push(cleaned_title.clone());
+    }
+
+    // 4. Raw Title
+    if !queries.contains(&info.title) {
+        queries.push(info.title.clone());
+    }
+
+    for q in queries {
+        if let Some(res) = search_lrclib(&client, &q).await {
+            match res {
+                LrcResult::Synced(lrc_text) => {
+                    let _ = std::fs::write(&cached_lrc, &lrc_text);
+                    let parsed = parse_lrc(&lrc_text);
+                    if !parsed.is_empty() {
+                        return Ok((parsed, true));
+                    }
+                }
+                LrcResult::Plain(plain_text) => {
+                    let parsed = generate_paced_lyrics(&plain_text, info.duration);
+                    if !parsed.is_empty() {
+                        return Ok((parsed, false));
+                    }
+                }
+            }
         }
     }
 
@@ -211,11 +259,11 @@ pub async fn load_lyrics(info: &TrackInfo, cache_dir: &Path, opts: &crate::ytdl:
     if let Some(vtt_text) = crate::ytdl::fetch_youtube_subtitles(info, cache_dir, opts) {
         let parsed = parse_vtt(&vtt_text);
         if !parsed.is_empty() {
-            return Ok(parsed);
+            return Ok((parsed, true));
         }
     }
 
-    Ok(Vec::new())
+    Ok((Vec::new(), false))
 }
 
 mod urlencoding {

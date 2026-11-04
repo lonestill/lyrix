@@ -16,6 +16,7 @@ pub struct App {
     pub status: AppStatus,
     pub track_info: Option<TrackInfo>,
     pub lyrics: Vec<LyricLine>,
+    pub is_synced_lyrics: bool,
     pub current_line_idx: Option<usize>,
     pub audio: Option<AudioEngine>,
     pub should_quit: bool,
@@ -31,6 +32,7 @@ impl App {
             status: AppStatus::Loading("Initializing...".to_string()),
             track_info: None,
             lyrics: Vec::new(),
+            is_synced_lyrics: false,
             current_line_idx: None,
             audio: None,
             should_quit: false,
@@ -49,9 +51,10 @@ impl App {
         self.status = AppStatus::PromptCookies;
     }
 
-    pub fn set_ready(&mut self, info: TrackInfo, lyrics: Vec<LyricLine>, audio: AudioEngine) {
+    pub fn set_ready(&mut self, info: TrackInfo, lyrics: Vec<LyricLine>, is_synced: bool, audio: AudioEngine) {
         self.track_info = Some(info);
         self.lyrics = lyrics;
+        self.is_synced_lyrics = is_synced;
         self.audio = Some(audio);
         self.status = AppStatus::Ready;
     }

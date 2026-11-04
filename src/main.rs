@@ -51,6 +51,7 @@ enum WorkerMessage {
     Loaded {
         info: ytdl::TrackInfo,
         lyrics: Vec<lyrics::LyricLine>,
+        is_synced: bool,
         audio_path: PathBuf,
     },
     Error(String),
@@ -89,8 +90,10 @@ fn spawn_loader(
             track_info.artist, track_info.title
         )));
 
-        let lyrics_result = lyrics::load_lyrics(&track_info, &cache_dir, &opts).await;
-        let lyrics = lyrics_result.unwrap_or_default();
+        let (lyrics, is_synced) = match lyrics::load_lyrics(&track_info, &query, &cache_dir, &opts).await {
+            Ok(res) => res,
+            Err(_) => (Vec::new(), false),
+        };
 
         let _ = tx.send(WorkerMessage::Status("Buffering / downloading audio track...".to_string()));
 
@@ -110,6 +113,7 @@ fn spawn_loader(
         let _ = tx.send(WorkerMessage::Loaded {
             info: track_info,
             lyrics,
+            is_synced,
             audio_path,
         });
     });
@@ -176,6 +180,7 @@ async fn main() -> Result<()> {
                 WorkerMessage::Loaded {
                     info,
                     lyrics,
+                    is_synced,
                     audio_path,
                 } => {
                     match AudioEngine::new() {
@@ -184,7 +189,7 @@ async fn main() -> Result<()> {
                             if let Err(e) = audio.load_and_play(&audio_path) {
                                 app.set_error(&format!("Audio play error: {:#}", e));
                             } else {
-                                app.set_ready(info, lyrics, audio);
+                                app.set_ready(info, lyrics, is_synced, audio);
                             }
                         }
                         Err(e) => {

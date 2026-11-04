@@ -219,7 +219,11 @@ fn render_header(f: &mut Frame, area: Rect, app: &App) {
     );
 
     let auto_scroll_span = if app.auto_scroll {
-        Span::styled(" [SYNC] ", Style::default().fg(Color::Green))
+        if app.is_synced_lyrics {
+            Span::styled(" [SYNC] ", Style::default().fg(Color::Green))
+        } else {
+            Span::styled(" [TEXT] ", Style::default().fg(Color::Cyan))
+        }
     } else {
         Span::styled(" [MANUAL] ", Style::default().fg(Color::Yellow))
     };
