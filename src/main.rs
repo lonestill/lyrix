@@ -152,7 +152,10 @@ async fn main() -> Result<()> {
     std::fs::create_dir_all(&cache_dir)?;
 
     let remember_file = cache_dir.join("use_chrome_cookies");
-    let auto_chrome = !cli.no_cookies && (remember_file.exists() || cli.cookies_from_browser.as_deref() == Some("chrome"));
+    let auto_chrome = !cli.no_cookies
+        && (remember_file.exists()
+            || std::path::Path::new("/Applications/Google Chrome.app").exists()
+            || cli.cookies_from_browser.as_deref() == Some("chrome"));
 
     let initial_browser = if auto_chrome {
         Some("chrome".to_string())

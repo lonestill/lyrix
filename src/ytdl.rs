@@ -115,16 +115,32 @@ pub fn fetch_track_info(query: &str, opts: &YtDlpOptions) -> Result<TrackInfo> {
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
+        if is_auth_needed_error(&err) && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
+            let mut retry_opts = opts.clone();
+            retry_opts.cookies_browser = Some("chrome".to_string());
+            return fetch_track_info(query, &retry_opts);
+        }
         return Err(anyhow!(clean_ytdl_error(&err)));
     }
 
     let stdout_str = String::from_utf8_lossy(&output.stdout);
-    let first_line = stdout_str
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .ok_or_else(|| anyhow!("yt-dlp returned empty metadata for '{}'", query))?;
+    let first_line = match stdout_str.lines().find(|line| !line.trim().is_empty()) {
+        Some(line) => line.to_string(),
+        None => {
+            // YouTube SafeSearch silently drops queries with profanity for guest users.
+            // Retry with Chrome cookies if not already attempted.
+            if opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
+                let mut retry_opts = opts.clone();
+                retry_opts.cookies_browser = Some("chrome".to_string());
+                if let Ok(info) = fetch_track_info(query, &retry_opts) {
+                    return Ok(info);
+                }
+            }
+            return Err(anyhow!("No videos found on YouTube for '{}'. Check spelling or keywords.", query));
+        }
+    };
 
-    let parsed: YtDlpJson = serde_json::from_str(first_line)
+    let parsed: YtDlpJson = serde_json::from_str(&first_line)
         .context("Failed to parse yt-dlp JSON metadata")?;
 
     let id = parsed
@@ -193,6 +209,11 @@ pub fn download_audio(info: &TrackInfo, cache_dir: &Path, opts: &YtDlpOptions) -
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
+        if is_auth_needed_error(&err) && opts.cookies_browser.is_none() && opts.cookies_file.is_none() {
+            let mut retry_opts = opts.clone();
+            retry_opts.cookies_browser = Some("chrome".to_string());
+            return download_audio(info, cache_dir, &retry_opts);
+        }
         return Err(anyhow!(clean_ytdl_error(&err)));
     }
 
